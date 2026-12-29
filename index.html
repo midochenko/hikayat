@@ -227,11 +227,14 @@ function setBtn(){
   b.textContent=A.playing?'❚❚':'▶';
   b.classList.toggle('on',A.playing);
 }
+const LOADING={};
 function loadStory(id){
-  return new Promise(res=>{
-    window.AUDIO_READY=window.AUDIO_READY||{};
-    if(window.AUDIO_READY[id])return res();
-    window.AUDIO_READY=window.AUDIO_READY||{};
+  window.AUDIO_READY=window.AUDIO_READY||{};
+  if(window.AUDIO_READY[id])return Promise.resolve();
+  if(LOADING[id])return LOADING[id];
+  window.AUDIO=window.AUDIO||{};
+  window.AUDIO[id]='';
+  LOADING[id]=new Promise(res=>{
     let n=0;
     const next=()=>{
       if(window.AUDIO_READY[id])return res();
@@ -245,34 +248,62 @@ function loadStory(id){
     };
     next();
   });
+  return LOADING[id];
 }
 function ensureAudio(id){
-  if(A.el&&A.id===id)return A.el;
-  stopTick();try{if(A.el)A.el.pause()}catch(e){}
+  const ready=!!(window.AUDIO_READY&&window.AUDIO_READY[id]);
+  if(A.el&&A.id===id){
+    if(!ready)return A.el;
+    if(A.el.src.slice(0,5)==='data:')return A.el;
+    try{A.el.pause()}catch(e){}
+  }
+  stopTick();try{if(A.el&&A.id!==id)A.el.pause()}catch(e){}
   const el=new Audio((window.AUDIO&&window.AUDIO[id])||(id+'.mp3'));
   el.preload='metadata';el.playbackRate=A.rate;
   el.addEventListener('loadedmetadata',()=>{A.dur=el.duration||0;paint()});
   el.addEventListener('timeupdate',paint);
   el.addEventListener('ended',()=>{A.playing=false;setBtn();stopTick();paint();save()});
-  el.addEventListener('error',()=>{const n=document.getElementById('anote');if(n)n.textContent='التسجيل مش عارف يفتح. جرب تقفل التطبيق وتفتحه تاني، أو اتأكد إن فيه نت أول مرة.'});
+  el.addEventListener('error',()=>{const n=document.getElementById('anote');if(n)n.textContent='التسجيل مش عارف يفتح. اتأكد إن فيه نت، وجرب تاني.'});
   A.el=el;A.id=id;A.dur=0;
   return el;
 }
-async function toggle(){
-  const id=location.hash.slice(4);const st=byId(id);if(!st)return;
-  window.AUDIO_READY=window.AUDIO_READY||{};
-  if(!window.AUDIO_READY[id]){
-    const n=document.getElementById('anote');if(n)n.textContent='بيتحمّل الحكاية…';
-    await loadStory(id);
-  }
-  const el=ensureAudio(id);
-  if(A.playing){el.pause();A.playing=false;stopTick();setBtn();save();return}
+function startPlay(id,el){
+  A.wantPlay=false;
+  const st=byId(id);if(!st||!el)return;
   const at=S.heard[id]||0;
   if(!el.currentTime&&at>3&&at<durOf(st)-5){try{el.currentTime=at}catch(e){}}
   el.playbackRate=A.rate;
-  el.play().then(()=>{A.playing=true;setBtn();startTick();paint()}).catch(()=>{
-    const n=document.getElementById('anote');if(n)n.textContent='المتصفح مش سامح بالتشغيل. دوس على الزرار تاني.';
-  });
+  const note=document.getElementById('anote');
+  if(note)note.textContent='';
+  let p=null;
+  try{p=el.play()}catch(e){p=null}
+  if(p&&p.then){
+    p.then(()=>{A.playing=true;setBtn();startTick();paint()}).catch(()=>{
+      if(note)note.textContent='الصوت مش راضي يشتغل. دوس على الزرار تاني.';
+    });
+  }else{
+    A.playing=true;setBtn();startTick();paint();
+  }
+}
+function toggle(){
+  const id=location.hash.slice(4);const st=byId(id);if(!st)return;
+  window.AUDIO_READY=window.AUDIO_READY||{};
+  if(A.playing&&A.el){
+    try{A.el.pause()}catch(e){}
+    A.playing=false;A.wantPlay=false;stopTick();setBtn();save();return;
+  }
+  if(!window.AUDIO_READY[id]){
+    A.wantPlay=true;
+    const note=document.getElementById('anote');
+    if(note)note.textContent='بيتحمّل الحكاية…';
+    setBtn();
+    loadStory(id).then(()=>{
+      if(!A.wantPlay)return;
+      startPlay(id,ensureAudio(id));
+    });
+    return;
+  }
+  startPlay(id,ensureAudio(id));
 }
 function skip(d){
   const id=location.hash.slice(4);if(!id)return;
@@ -298,6 +329,7 @@ function setRate(r){
 }
 function storyView(id){
   const st=byId(id);if(!st)return '<div class="app">مش موجودة</div>';
+  try{loadStory(id)}catch(e){}
   const d=durOf(st);
   return topbar(true,st.title)+`
   <div class="cover"><img src="${st.cover}" alt=""><div class="ov"><h1>${st.title}</h1><p>${st.sub}</p></div></div>
@@ -345,7 +377,7 @@ function open_(id){location.hash='#/s/'+id}
 function render(){
   const h=location.hash||'';
   const m=h.match(/^#\/s\/(\w+)/);
-  if(m&&byId(m[1])){app.innerHTML=storyView(m[1]);buildText(byId(m[1]));ensureAudio(m[1]);paint();setRate(A.rate);setBtn();}
+  if(m&&byId(m[1])){app.innerHTML=storyView(m[1]);buildText(byId(m[1]));loadStory(m[1]);paint();setRate(A.rate);setBtn();}
   else{stopTick();if(A.el){try{A.el.pause()}catch(e){}A.playing=false}A.id=null;app.innerHTML=home();}
   window.scrollTo(0,0);
   const last=S.last;
